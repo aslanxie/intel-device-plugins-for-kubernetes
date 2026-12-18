@@ -85,6 +85,11 @@ type cliOptions struct {
 	preferredAllocationPolicy string
 	allowIDs                  string
 	denyIDs                   string
+	gpuIndexAnnotation        string
+	podUIDMetadataKey         string
+	kubeletPodsURL            string
+	kubeletCAFile             string
+	kubeletInsecureTLS        bool
 	bypathMount               string
 	monitoringMode            string
 	xpumdEndpoint             string
@@ -238,8 +243,9 @@ type devicePlugin struct {
 	healthStatuses map[string]string
 
 	// Note: If restarting the plugin with a new policy, the allocations for existing pods remain with old policy.
-	policy  preferredAllocationPolicyFunc
-	options cliOptions
+	policy          preferredAllocationPolicyFunc
+	options         cliOptions
+	pinnedAllocator *annotationAllocator
 }
 
 func newDevicePlugin(sysfsDir, devFsDir string, options cliOptions) *devicePlugin {
@@ -740,6 +746,8 @@ func (dp *devicePlugin) scan() (dpapi.DeviceTree, error) {
 	devTree := dpapi.NewDeviceTree()
 	devProps := newDeviceProperties()
 
+	var inventory []indexedGPU
+
 	for _, f := range dp.filterOutInvalidCards(files) {
 		name := f.Name()
 		cardPath := path.Join(dp.sysfsDrmDir, name)
@@ -784,6 +792,14 @@ func (dp *devicePlugin) scan() (dpapi.DeviceTree, error) {
 				monitor[res] = append(monitor[res], monitorSpecs...)
 			}
 		}
+
+		if dp.pinnedAllocator != nil {
+			inventory = append(inventory, newIndexedGPU(cardPath, name, health, devSpecs, mounts))
+		}
+	}
+
+	if dp.pinnedAllocator != nil {
+		dp.pinnedAllocator.updateInventory(inventory)
 	}
 
 	// all Intel GPUs are under single monitoring resource per KMD
@@ -799,6 +815,13 @@ func (dp *devicePlugin) scan() (dpapi.DeviceTree, error) {
 }
 
 func (dp *devicePlugin) Allocate(request *pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error) {
+	return dp.AllocateWithContext(context.Background(), request)
+}
+
+func (dp *devicePlugin) AllocateWithContext(ctx context.Context, request *pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error) {
+	if dp.pinnedAllocator != nil && dp.options.gpuIndexAnnotation != "" {
+		return dp.pinnedAllocator.Allocate(ctx, request)
+	}
 	return nil, &dpapi.UseDefaultMethodError{}
 }
 
@@ -891,6 +914,11 @@ func main() {
 	flag.StringVar(&opts.xpumdUnhealthySeverity, "xpumd-unhealthy-severity", "critical", "severity level for xpumd unhealthy state: failed, critical, warning")
 	flag.StringVar(&opts.allowIDs, "allow-ids", "", "comma-separated list of device IDs to allow (e.g. 0x49c5,0x49c6)")
 	flag.StringVar(&opts.denyIDs, "deny-ids", "", "comma-separated list of device IDs to deny (e.g. 0x49c5,0x49c6)")
+	flag.StringVar(&opts.gpuIndexAnnotation, "gpu-index-annotation", "", "Pod annotation key with the scheduler-assigned GPU indices or PCI BDFs (e.g. tencent.com/gpu-index); every Pod requesting the resource must carry it")
+	flag.StringVar(&opts.podUIDMetadataKey, "pod-uid-metadata-key", defaultPodUIDMetadataKey, "gRPC incoming metadata key carrying the target Pod UID in Allocate()")
+	flag.StringVar(&opts.kubeletPodsURL, "kubelet-pods-url", "", "local kubelet /pods URL (default: https://$NODE_IP:10250/pods)")
+	flag.StringVar(&opts.kubeletCAFile, "kubelet-ca-file", "", "CA cert file to verify the kubelet serving certificate (default: the cluster CA of the ServiceAccount)")
+	flag.BoolVar(&opts.kubeletInsecureTLS, "kubelet-insecure-tls", false, "skip kubelet serving certificate verification (test clusters with self-signed kubelet certs only)")
 
 	flag.Parse()
 
@@ -909,6 +937,19 @@ func main() {
 	setupXpumdService(plugin)
 	// Setup Level-Zero service if enabled
 	setupLevelZeroService(plugin)
+
+	if plugin.options.gpuIndexAnnotation != "" {
+		resNames := []string{namespace + "/" + deviceTypeXe, namespace + "/" + deviceTypeI915}
+
+		alloc, err := newAnnotationAllocator(plugin.options, resNames)
+		if err != nil {
+			klog.Fatalf("Failed to initialize annotation allocator: %v", err)
+		}
+
+		plugin.pinnedAllocator = alloc
+		klog.Infof("Annotation GPU pinning enabled: podUIDKey=%q resources=%v annotation=%q",
+			alloc.podUIDMetadataKey, resNames, alloc.indexAnnotationKey)
+	}
 
 	manager := dpapi.NewManager(namespace, plugin)
 	manager.Run()

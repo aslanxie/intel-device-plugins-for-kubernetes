@@ -20,6 +20,7 @@ Table of Contents
   * [KMD and UMD](#kmd-and-umd)
   * [Health management](#health-management)
   * [xpumd health source](#xpumd-health-source)
+  * [Pod annotation GPU pinning](#pod-annotation-gpu-pinning)
   * [by-path mounting](#by-path-mounting)
   * [Issues with media workloads on multi-GPU setups](#issues-with-media-workloads-on-multi-gpu-setups)
     * [Workaround for QSV and VA-API](#workaround-for-qsv-and-va-api)
@@ -68,6 +69,11 @@ For workloads on different KMDs, see [KMD and UMD](#kmd-and-umd).
 | -deny-ids | string | "" | A list of PCI Device IDs that are denied to be registered as resources. Default is empty (=all registered). Cannot be used together with `allow-ids`. |
 | -allocation-policy | string | none | 3 possible values: balanced, packed, none. For shared-dev-num > 1: _balanced_ mode spreads workloads among GPU devices, _packed_ mode fills one GPU fully before moving to next, and _none_ selects first available device from kubelet. Default is _none_. |
 | -bypath | string | single | 3 possible values: single, none, all. Default is single. Changes how the by-path symlinks are handled by the plugin. More [info](#by-path-mounting). |
+| -gpu-index-annotation | string | "" | Pod annotation key carrying the GPUs chosen by an external scheduler (e.g. `tencent.com/gpu-index`). Enables [Pod annotation GPU pinning](#pod-annotation-gpu-pinning). |
+| -pod-uid-metadata-key | string | pod-uid | gRPC metadata key of `Allocate()` that carries the Pod UID. |
+| -kubelet-pods-url | string | https://$NODE_IP:10250/pods | Local kubelet `/pods` endpoint used to look up the Pod by UID. |
+| -kubelet-ca-file | string | ServiceAccount `ca.crt` | CA bundle to verify the kubelet serving certificate. |
+| -kubelet-insecure-tls | - | disabled | Skip kubelet serving certificate verification (test clusters with self-signed kubelet certificates only). |
 
 The plugin also accepts a number of other arguments (common to all plugins) related to logging.
 Please use the -h option to see the complete list of logging related options.
@@ -283,6 +289,37 @@ kubectl apply -k 'https://github.com/intel/intel-device-plugins-for-kubernetes/d
 The overlay mounts `/run/xpumd` from the host (read-only) into the plugin pod and passes the required `-xpumd-endpoint` and `-enable-monitoring` flags automatically.
 
 > **Note**: `-xpumd-endpoint` and (sidecar) `-health-management` flags are mutually exclusive. Sidecar specific temperature limit flags (`-temp-limit`, `-gpu-temp-limit`, `-memory-temp-limit`) are not applicable when using `xpumd` as health source.
+
+### Pod annotation GPU pinning
+
+With `-gpu-index-annotation`, an external scheduler decides which GPUs a Pod gets and writes them into a Pod annotation, e.g. `tencent.com/gpu-index: "0,1"`. The value is a comma-separated list of 0-based indices (GPUs sorted by ascending PCI address) or PCI addresses (e.g. `0000:ba:00.0`).
+
+In `Allocate()` the plugin:
+1) reads the Pod UID from the gRPC metadata (`pod-uid`), which the kubelet must provide;
+1) fetches that Pod from the local kubelet `/pods` endpoint;
+1) mounts exactly the annotated GPUs and sets `INTEL_GPU_INDICES` and `INTEL_GPU_PCI_BUS_IDS` in the container.
+
+The scheduler is the source of truth for GPU usage; the device IDs chosen by kubelet are only used as a count. `Allocate()` fails, without falling back to the default allocation, if:
+- `pod-uid` is missing;
+- the Pod has no annotation;
+- the annotated GPU count differs from the request;
+- more than one container of the Pod requests GPUs;
+- an annotated GPU is unknown or unhealthy.
+
+Indices follow the GPUs the plugin currently sees, so a GPU disappearing from the PCI bus shifts the indices of the GPUs after it. Prefer PCI addresses in the annotation.
+
+> **Note**: This mode requires a kubelet that passes `pod-uid` in the `Allocate()` gRPC metadata. With an unmodified kubelet every GPU Pod is rejected.
+
+Deploy with one of the Kustomize overlays:
+
+```bash
+# ServiceAccount token from a Secret, RBAC nodes/proxy + pods
+kubectl apply -k 'https://github.com/intel/intel-device-plugins-for-kubernetes/deployments/gpu_plugin/overlays/pod-annotation?ref=<RELEASE_VERSION>'
+# Least privilege: projected ServiceAccount token, RBAC nodes/pods only (needs KubeletFineGrainedAuthz, default since K8s 1.33)
+kubectl apply -k 'https://github.com/intel/intel-device-plugins-for-kubernetes/deployments/gpu_plugin/overlays/pod-annotation-least-privilege?ref=<RELEASE_VERSION>'
+```
+
+Both overlays deploy to `kube-system`, inject `NODE_IP` and set `-kubelet-insecure-tls`. That flag is needed for kubeadm's default self-signed kubelet certificates; drop it once kubelet serving certificates are signed by the cluster CA (`serverTLSBootstrap`). For the `pod-annotation` overlay, also mount the CA and point `-kubelet-ca-file` at it.
 
 ### By-path mounting
 
