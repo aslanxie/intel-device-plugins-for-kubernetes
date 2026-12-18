@@ -69,6 +69,7 @@ type server struct {
 	updatesCh              chan map[string]DeviceInfo
 	devices                map[string]DeviceInfo
 	allocate               allocateFunc
+	allocateWithContext    func(context.Context, *pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error)
 	postAllocate           postAllocateFunc
 	preStartContainer      preStartContainerFunc
 	getPreferredAllocation getPreferredAllocationFunc
@@ -145,7 +146,13 @@ func (srv *server) ListAndWatch(empty *pluginapi.Empty, stream pluginapi.DeviceP
 }
 
 func (srv *server) Allocate(ctx context.Context, rqt *pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error) {
-	if srv.allocate != nil {
+	if srv.allocateWithContext != nil {
+		response, err := srv.allocateWithContext(ctx, rqt)
+
+		if _, ok := err.(*UseDefaultMethodError); !ok {
+			return response, err
+		}
+	} else if srv.allocate != nil {
 		response, err := srv.allocate(rqt)
 
 		if _, ok := err.(*UseDefaultMethodError); !ok {

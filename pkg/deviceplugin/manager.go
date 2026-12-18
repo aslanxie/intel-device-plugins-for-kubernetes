@@ -137,7 +137,13 @@ func (m *Manager) handleUpdate(update updateInfo) {
 			allocate = allocator.Allocate
 		}
 
-		m.servers[devType] = m.createServer(devType, postAllocate, preStartContainer, getPreferredAllocation, allocate)
+		srv := m.createServer(devType, postAllocate, preStartContainer, getPreferredAllocation, allocate)
+		if s, ok := srv.(*server); ok {
+			if ctxAllocator, ok := m.devicePlugin.(ContextAllocator); ok {
+				s.allocateWithContext = ctxAllocator.AllocateWithContext
+			}
+		}
+		m.servers[devType] = srv
 
 		go func(dt string) {
 			err := m.servers[dt].Serve(m.namespace)

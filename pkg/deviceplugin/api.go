@@ -16,6 +16,7 @@
 package deviceplugin
 
 import (
+	"context"
 	"maps"
 	"reflect"
 
@@ -188,6 +189,12 @@ type Allocator interface {
 	// UseDefaultAllocateMethod if the default server allocation is anyhow preferred
 	// for the particular allocation request.
 	Allocate(*pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error)
+}
+
+// ContextAllocator is an optional interface implemented by device plugins that need
+// access to the gRPC call context (e.g. incoming metadata such as pod-uid) in Allocate().
+type ContextAllocator interface {
+	AllocateWithContext(context.Context, *pluginapi.AllocateRequest) (*pluginapi.AllocateResponse, error)
 }
 
 // PostAllocator is an optional interface implemented by device plugins.
