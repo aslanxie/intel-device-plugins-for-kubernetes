@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: intel-gpu-plugin
+  namespace: kube-system
+spec:
+  template:
+    spec:
+      serviceAccountName: kubelet-reader
+      automountServiceAccountToken: true
+      containers:
+        - name: intel-gpu-plugin
+          env:
+            - name: KUBELET_TOKEN
+              $patch: delete
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kubelet-reader-secret-token
+  namespace: kube-system
+$patch: delete

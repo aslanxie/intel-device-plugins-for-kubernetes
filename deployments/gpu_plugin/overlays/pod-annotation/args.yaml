@@ -1,0 +1,22 @@
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: "-gpu-index-annotation=tencent.com/gpu-index"
+# kubeadm's default kubelet serving cert is self-signed; with serverTLSBootstrap use -kubelet-ca-file instead.
+- op: add
+  path: /spec/template/spec/containers/0/args/-
+  value: "-kubelet-insecure-tls"
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: NODE_IP
+    valueFrom:
+      fieldRef:
+        fieldPath: status.hostIP
+- op: add
+  path: /spec/template/spec/containers/0/env/-
+  value:
+    name: KUBELET_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: kubelet-reader-secret-token
+        key: token

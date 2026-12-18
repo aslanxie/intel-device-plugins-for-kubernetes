@@ -1,0 +1,8 @@
+resources:
+  - ../../base
+  - kubelet-reader.yaml
+namespace: kube-system
+patches:
+  - path: args.yaml
+    target:
+      kind: DaemonSet

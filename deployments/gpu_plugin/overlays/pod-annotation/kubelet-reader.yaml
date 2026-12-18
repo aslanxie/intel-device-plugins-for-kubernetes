@@ -1,0 +1,38 @@
+# ServiceAccount, long-lived token Secret and RBAC for reading the local kubelet /pods
+# (default setup of allocate-by-pod-annotation.md).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: kubelet-reader
+  namespace: kube-system
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: kubelet-reader-secret-token
+  namespace: kube-system
+  annotations:
+    kubernetes.io/service-account.name: kubelet-reader
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kubelet-api-reader
+rules:
+  - apiGroups: [""]
+    resources: ["nodes/proxy", "pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: kubelet-reader-binding
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: kubelet-api-reader
+subjects:
+  - kind: ServiceAccount
+    name: kubelet-reader
+    namespace: kube-system

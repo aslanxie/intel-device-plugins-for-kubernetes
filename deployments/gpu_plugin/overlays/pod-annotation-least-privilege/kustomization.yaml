@@ -1,0 +1,16 @@
+# Optional variant of ../pod-annotation: nodes/pods instead of nodes/proxy + pods,
+# and the auto-rotated projected ServiceAccount token instead of a long-lived Secret.
+resources:
+  - ../pod-annotation
+patches:
+  - path: least-privilege.yaml
+  - target:
+      kind: ClusterRole
+      name: kubelet-api-reader
+    patch: |-
+      - op: replace
+        path: /rules
+        value:
+          - apiGroups: [""]
+            resources: ["nodes/pods"]
+            verbs: ["get"]
